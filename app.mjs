@@ -210,7 +210,9 @@ export function mount(host) {
     if (!treasury && timing) {
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
       if (timing.nextCleanup !== null) addValue('Next cleanup check', time(timing.nextCleanup));
-      if (!timing.retained) addValue('Next renewal', credits(timing.renewalPrice) + ' credits');
+      if (timing.nextRenewal !== null) {
+        addValue('Next renewal', time(timing.nextRenewal) + ' · ' + credits(timing.renewalPrice) + ' credits');
+      }
       if (!timing.retained && BigInt(result.available) < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';
       }
