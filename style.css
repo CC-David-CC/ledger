@@ -8,6 +8,8 @@
 main { padding: 1rem; }
 nav, form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 h2 { font-size: 1.15rem; margin-bottom: .6rem; }
+.coin-name { font-weight: 400; }
+.coin-name strong { font-weight: 750; }
 button, input {
   font: inherit;
   color: inherit;

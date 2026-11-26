@@ -28,11 +28,19 @@ export function mount(host) {
     if (text !== undefined) node.textContent = text;
     return node;
   };
+  function coinName(before = '', after = '') {
+    const label = doc.createDocumentFragment();
+    const brand = create('span');
+    brand.className = 'coin-name';
+    brand.append(create('strong', 'C'), 'odi', create('strong', 'C'), 'oin');
+    label.append(before, brand, after);
+    return label;
+  }
   const style = create('link');
   style.rel = 'stylesheet';
   style.href = new URL('./style.css', import.meta.url);
   const main = create('main');
-  const status = create('p', 'Loading your CodiCoin statement…');
+  const status = create('p', 'Loading your statement…');
   status.setAttribute('role', 'status');
   const nav = create('nav');
   nav.setAttribute('aria-label', 'CodiCoin accounts');
@@ -145,7 +153,9 @@ export function mount(host) {
   }
 
   const controls = create('section');
-  controls.append(create('h2', 'Manage Treasury'));
+  const treasuryTitle = create('h2');
+  treasuryTitle.append(coinName('', ' Treasury'));
+  controls.append(treasuryTitle);
   const grant = create('form');
   const recipient = create('input');
   recipient.required = true;
@@ -154,7 +164,8 @@ export function mount(host) {
   amount.required = true;
   amount.inputMode = 'numeric';
   amount.pattern = '[1-9][0-9]{0,18}';
-  const grantButton = create('button', 'Grant CodiCoin');
+  const grantButton = create('button');
+  grantButton.append(coinName('Send '));
   grant.append(field('Recipient username', recipient), field('Amount (CC)', amount), grantButton);
   grant.addEventListener('submit', event => {
     event.preventDefault();
@@ -170,7 +181,7 @@ export function mount(host) {
       grantAttempt = undefined;
       grant.reset();
       await load(true);
-      status.textContent = 'CodiCoin granted.';
+      status.replaceChildren(coinName('', ' sent.'));
     });
   });
   const correction = create('form');
@@ -191,8 +202,10 @@ export function mount(host) {
   content.append(summary, history, controls);
   content.hidden = true;
 
-  const personalButton = button('My CodiCoin', () => load(false));
-  const treasuryButton = button('Treasury', () => load(true));
+  const personalButton = button('', () => load(false));
+  const treasuryButton = button('', () => load(true));
+  personalButton.append(coinName('My '));
+  treasuryButton.append(coinName('', ' Treasury'));
   const refresh = button('Refresh statement', () => load(treasury));
   treasuryButton.hidden = true;
   nav.append(personalButton, treasuryButton, refresh);
@@ -207,12 +220,13 @@ export function mount(host) {
     summary.replaceChildren();
     addValue('Available balance', price(result.available));
     addValue('Pending holds', price(result.held));
+    if (treasury) addValue('Total supply', price(result.totalSupply));
     const timing = result.accountTiming;
     if (!treasury && timing) {
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
       if (timing.nextCleanup !== null) addValue('Next cleanup check', time(timing.nextCleanup));
       if (timing.nextRenewal !== null) {
-        addValue('Next renewal', time(timing.nextRenewal) + ' · ' + price(timing.renewalPrice));
+        addValue('Next renewal', time(timing.nextRenewal), 'Your next renewal costs ' + price(timing.renewalPrice) + '.');
       }
       if (!timing.retained && BigInt(result.available) < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';
@@ -227,9 +241,10 @@ export function mount(host) {
     content.hidden = false;
   }
 
-  function addValue(label, value) {
+  function addValue(label, value, detail) {
     const item = create('div');
     item.append(create('dt', label), create('dd', value));
+    if (detail) item.append(create('small', detail));
     summary.append(item);
   }
 
