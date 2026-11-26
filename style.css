@@ -77,10 +77,11 @@ td small { display: block; }
   tbody { display: grid; gap: .5rem; }
   tbody tr {
     display: grid;
-    grid-template:
+    grid-template-areas:
       "activity amount"
       "date status"
-      "reference reference" / repeat(2, minmax(0, 1fr));
+      "reference reference";
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: .25rem .75rem;
     border: 1px solid #5b6b7b;
     border-color: light-dark(#a9b7c5, #5b6b7b);
