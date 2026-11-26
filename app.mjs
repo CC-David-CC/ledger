@@ -91,7 +91,10 @@ export function mount(host) {
   const summary = create('dl');
   summary.className = 'balances';
   const history = create('section');
+  history.className = 'history';
+  const columns = ['Date', 'Activity', 'Amount (CC)', 'Status', 'Reference'];
   const rows = create('tbody');
+  rows.setAttribute('role', 'rowgroup');
   const older = button('Older transactions', async () => {
     const page = await request('statement', {treasury, before: statement.nextBefore});
     appendRows(page.entries);
@@ -103,11 +106,16 @@ export function mount(host) {
   tableWrapper.className = 'table-wrapper';
   tableWrapper.tabIndex = 0;
   const table = create('table');
+  table.setAttribute('role', 'table');
+  table.setAttribute('aria-label', 'Transactions');
   const head = create('thead');
+  head.setAttribute('role', 'rowgroup');
   const headings = create('tr');
-  for (const label of ['Date', 'Activity', 'Amount (CC)', 'Status', 'Reference']) {
+  headings.setAttribute('role', 'row');
+  for (const label of columns) {
     const heading = create('th', label);
     heading.scope = 'col';
+    heading.setAttribute('role', 'columnheader');
     headings.append(heading);
   }
   head.append(headings);
@@ -138,16 +146,29 @@ export function mount(host) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 
   });
-  history.append(create('h2', 'Transactions'), empty, tableWrapper, older, download);
+  const historyHeader = create('header');
+  historyHeader.className = 'history-header';
+  historyHeader.append(create('h2', 'Transactions'), download);
+  history.append(historyHeader, empty, tableWrapper, older);
 
   function appendRows(entries) {
     for (const entry of entries) {
       const row = create('tr');
-      const reference = create('td', entry.reference);
+      row.setAttribute('role', 'row');
+      const reference = create('span', entry.reference);
       if (entry.related) reference.append(create('small', 'Related: ' + entry.related));
       const change = entry.delta === '0' && entry.kind === 'hold' ? credits(entry.amount) : credits(entry.delta);
-      row.append(create('td', time(entry.createdAt)), create('td', entry.description),
-        create('td', change), create('td', statusLabels[entry.status] ?? entry.status), reference);
+      const values = [time(entry.createdAt), entry.description, change,
+        statusLabels[entry.status] ?? entry.status, reference];
+      values.forEach((value, index) => {
+        const cell = create('td');
+        cell.setAttribute('role', 'cell');
+        const label = create('span', columns[index]);
+        label.className = 'compact-label';
+        label.setAttribute('aria-hidden', 'true');
+        cell.append(label, value);
+        row.append(cell);
+      });
       rows.append(row);
     }
   }

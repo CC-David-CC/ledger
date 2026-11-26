@@ -42,6 +42,16 @@ input { width: min(12rem, 100%); box-sizing: border-box; }
   border-radius: .4rem;
 }
 dd { margin: .2rem 0 0; font-size: 1.1rem; font-weight: 650; overflow-wrap: anywhere; }
+.history { container-type: inline-size; }
+.history-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-block: 1rem .5rem;
+}
+.history-header h2 { margin: 0; }
 .table-wrapper { overflow: auto; margin-bottom: .5rem; }
 table { border-collapse: collapse; width: 100%; min-width: 30rem; }
 th, td {
@@ -53,5 +63,38 @@ th, td {
 }
 td:last-child { overflow-wrap: anywhere; min-width: 8rem; }
 td small { display: block; }
+.compact-label { display: none; }
+@container (width < 30rem) {
+  .history button { min-height: 44px; }
+  table { display: block; min-width: 0; }
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tbody { display: grid; gap: .5rem; }
+  tbody tr {
+    display: grid;
+    grid-template:
+      "activity amount"
+      "date status"
+      "reference reference" / repeat(2, minmax(0, 1fr));
+    gap: .25rem .75rem;
+    border: 1px solid #5b6b7b;
+    border-color: light-dark(#a9b7c5, #5b6b7b);
+    border-radius: .4rem;
+    padding: .65rem .85rem;
+  }
+  td, td:last-child { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  td:nth-child(1) { grid-area: date; }
+  td:nth-child(2) { grid-area: activity; font-weight: 650; }
+  td:nth-child(3) { grid-area: amount; text-align: end; }
+  td:nth-child(4) { grid-area: status; text-align: end; }
+  td:nth-child(5) { grid-area: reference; }
+  .compact-label { display: block; font-size: .8rem; }
+  td:nth-child(2) .compact-label { display: none; }
+}
 section > button + button { margin-inline-start: .4rem; }
 [hidden], [role="status"]:empty { display: none; }
