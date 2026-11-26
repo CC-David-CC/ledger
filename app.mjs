@@ -1,6 +1,7 @@
 const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 const credits = value => number.format(BigInt(value));
+const price = value => credits(value) + ' CC';
 const time = value => date.format(new Date(value * 1000));
 
 const statusLabels = {held: 'On hold', posted: 'Posted', released: 'Released'};
@@ -31,10 +32,10 @@ export function mount(host) {
   style.rel = 'stylesheet';
   style.href = new URL('./style.css', import.meta.url);
   const main = create('main');
-  const status = create('p', 'Loading your statement…');
+  const status = create('p', 'Loading your CodiCoin statement…');
   status.setAttribute('role', 'status');
   const nav = create('nav');
-  nav.setAttribute('aria-label', 'Credit accounts');
+  nav.setAttribute('aria-label', 'CodiCoin accounts');
   const content = create('div');
   main.append(nav, status, content);
   root.append(style, main);
@@ -96,7 +97,7 @@ export function mount(host) {
   const table = create('table');
   const head = create('thead');
   const headings = create('tr');
-  for (const label of ['Date', 'Activity', 'Credits', 'Status', 'Reference']) {
+  for (const label of ['Date', 'Activity', 'Amount (CC)', 'Status', 'Reference']) {
     const heading = create('th', label);
     heading.scope = 'col';
     headings.append(heading);
@@ -107,7 +108,7 @@ export function mount(host) {
   const empty = create('p', 'No transactions yet.');
   const download = button('Export CSV', async () => {
     let before = null;
-    const lines = ['Created,Activity,Amount,Posted change,Status,Reference,Related reference'];
+    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference'];
     do {
       const page = await request('statement', {treasury, before, limit: 200});
       for (const entry of page.entries) {
@@ -153,8 +154,8 @@ export function mount(host) {
   amount.required = true;
   amount.inputMode = 'numeric';
   amount.pattern = '[1-9][0-9]{0,18}';
-  const grantButton = create('button', 'Grant credits');
-  grant.append(field('Recipient username', recipient), field('Whole credits', amount), grantButton);
+  const grantButton = create('button', 'Grant CodiCoin');
+  grant.append(field('Recipient username', recipient), field('Amount (CC)', amount), grantButton);
   grant.addEventListener('submit', event => {
     event.preventDefault();
     void run(async () => {
@@ -169,7 +170,7 @@ export function mount(host) {
       grantAttempt = undefined;
       grant.reset();
       await load(true);
-      status.textContent = 'Credits granted.';
+      status.textContent = 'CodiCoin granted.';
     });
   });
   const correction = create('form');
@@ -190,7 +191,7 @@ export function mount(host) {
   content.append(summary, history, controls);
   content.hidden = true;
 
-  const personalButton = button('My credits', () => load(false));
+  const personalButton = button('My CodiCoin', () => load(false));
   const treasuryButton = button('Treasury', () => load(true));
   const refresh = button('Refresh statement', () => load(treasury));
   treasuryButton.hidden = true;
@@ -204,14 +205,14 @@ export function mount(host) {
     personalButton.setAttribute('aria-pressed', String(!treasury));
     treasuryButton.setAttribute('aria-pressed', String(treasury));
     summary.replaceChildren();
-    addValue('Available credits', credits(result.available));
-    addValue('Pending holds', credits(result.held));
+    addValue('Available balance', price(result.available));
+    addValue('Pending holds', price(result.held));
     const timing = result.accountTiming;
     if (!treasury && timing) {
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
       if (timing.nextCleanup !== null) addValue('Next cleanup check', time(timing.nextCleanup));
       if (timing.nextRenewal !== null) {
-        addValue('Next renewal', time(timing.nextRenewal) + ' · ' + credits(timing.renewalPrice) + ' credits');
+        addValue('Next renewal', time(timing.nextRenewal) + ' · ' + price(timing.renewalPrice));
       }
       if (!timing.retained && BigInt(result.available) < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';

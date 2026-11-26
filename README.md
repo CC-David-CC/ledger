@@ -1,6 +1,6 @@
 # Ledger
 
-The WebOS Ledger window displays private credit statements and offers Treasury
+The WebOS Ledger window displays private CodiCoin (CC) statements and offers Treasury
 operations to the configured operator. The browser uses the existing signed
 WebOS gateway. The Treasury and all credit mutations live in the Ledger
 platform service.
