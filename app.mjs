@@ -224,6 +224,8 @@ export function mount(host) {
     const timing = result.accountTiming;
     if (!treasury && timing) {
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
+      if (timing.scheduleState === 'paused') addValue('Scheduled renewals and cleanup', 'Paused');
+      if (timing.scheduleState === 'unavailable') addValue('Renewal and cleanup schedule', 'Unavailable');
       if (timing.estimatedPaidThrough !== undefined) {
         const estimate = timing.estimatedPaidThrough === null ? 'Beyond year 9999' : time(timing.estimatedPaidThrough);
         addValue('Estimated paid through', estimate, 'Assumes no new paid API usage.');
@@ -232,7 +234,7 @@ export function mount(host) {
       if (timing.nextRenewal !== null) {
         addValue('Next renewal', time(timing.nextRenewal), 'Your next renewal costs ' + price(timing.renewalPrice) + '.');
       }
-      if (!timing.retained && BigInt(result.available) < BigInt(timing.renewalPrice)) {
+      if (timing.nextRenewal != null && BigInt(result.available) < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';
       }
     }
