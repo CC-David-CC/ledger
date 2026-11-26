@@ -224,6 +224,10 @@ export function mount(host) {
     const timing = result.accountTiming;
     if (!treasury && timing) {
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
+      if (timing.estimatedPaidThrough !== undefined) {
+        const estimate = timing.estimatedPaidThrough === null ? 'Beyond year 9999' : time(timing.estimatedPaidThrough);
+        addValue('Estimated paid through', estimate, 'Assumes no new paid API usage.');
+      }
       if (timing.nextCleanup !== null) addValue('Next cleanup check', time(timing.nextCleanup));
       if (timing.nextRenewal !== null) {
         addValue('Next renewal', time(timing.nextRenewal), 'Your next renewal costs ' + price(timing.renewalPrice) + '.');
