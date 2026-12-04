@@ -63,6 +63,9 @@ th, td {
 }
 td:last-child { overflow-wrap: anywhere; min-width: 8rem; }
 td small { display: block; }
+.transfer-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .8rem; }
+.transfer-details dd { margin: 0; font-size: 1rem; }
+section p { overflow-wrap: anywhere; }
 .compact-label { display: none; }
 @container (width < 30rem) {
   .history button { min-height: 44px; }

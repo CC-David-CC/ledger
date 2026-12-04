@@ -124,14 +124,15 @@ export function mount(host) {
   const empty = create('p', 'No transactions yet.');
   const download = button('Export CSV', async () => {
     let before = null;
-    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference'];
+    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient'];
     do {
       const page = await request('statement', {treasury, before, limit: 200});
       for (const entry of page.entries) {
         lines.push([
           csvText(new Date(entry.createdAt * 1000).toISOString()), csvText(entry.description),
           entry.amount, entry.delta, csvText(statusLabels[entry.status] ?? entry.status),
-          csvText(entry.reference), csvText(entry.related),
+          csvText(entry.reference), csvText(entry.related), entry.fee ?? '', entry.totalDebit ?? '',
+          csvText(entry.sender), csvText(entry.recipient),
         ].join(','));
       }
       before = page.nextBefore;
@@ -158,7 +159,13 @@ export function mount(host) {
       const reference = create('span', entry.reference);
       if (entry.related) reference.append(create('small', 'Related: ' + entry.related));
       const change = entry.delta === '0' && entry.kind === 'hold' ? credits(entry.amount) : credits(entry.delta);
-      const values = [time(entry.createdAt), entry.description, change,
+      const activity = create('span', entry.description);
+      if (entry.kind === 'transfer' && entry.fee !== undefined) {
+        activity.append(create('small', 'Recipient receives ' + price(entry.amount) + ' · Treasury fee ' + price(entry.fee)),
+          create('small', 'Total debit ' + price(entry.totalDebit) + ' from regular CC'),
+          create('small', 'From ' + entry.sender), create('small', 'To ' + entry.recipient));
+      }
+      const values = [time(entry.createdAt), activity, change,
         statusLabels[entry.status] ?? entry.status, reference];
       values.forEach((value, index) => {
         const cell = create('td');
@@ -172,6 +179,103 @@ export function mount(host) {
       rows.append(row);
     }
   }
+
+  const payments = create('section');
+  const paymentTitle = create('h2', 'Pay another wallet');
+  const paymentForm = create('form');
+  const payee = create('input');
+  payee.required = true;
+  payee.maxLength = 64;
+  const principal = create('input');
+  principal.required = true;
+  principal.inputMode = 'numeric';
+  principal.pattern = '[1-9][0-9]{0,18}';
+  const reviewButton = create('button', 'Review payment');
+  paymentForm.append(field('Recipient username', payee), field('Recipient receives (CC)', principal), reviewButton);
+  const review = create('section');
+  const recovery = create('div');
+  payments.append(paymentTitle, recovery, paymentForm, review);
+  const pendingPrefix = 'webos:ledger:pending:' + subject + ':';
+  const local = doc.defaultView.localStorage;
+  let retryReference;
+
+  function showPaymentForm(reference) {
+    retryReference = reference;
+    review.replaceChildren();
+    paymentForm.hidden = false;
+    payee.focus();
+  }
+
+  async function restorePayments() {
+    recovery.replaceChildren();
+    const refs = Object.keys(local).filter(key => key.startsWith(pendingPrefix));
+    for (const key of refs) {
+      const reference = key.slice(pendingPrefix.length);
+      const receipt = await request('transfer-receipt', {reference});
+      if (receipt.status === 'posted') {
+        recovery.append(create('p', 'Payment confirmed. Recipient received ' + price(receipt.amount)
+          + ' and the Treasury fee was ' + price(receipt.fee) + '. Reference ' + receipt.reference));
+        local.removeItem(key);
+      } else if (receipt.status === 'unposted') {
+        if (refs.length === 1) retryReference = reference;
+        recovery.append(create('p', 'No receipt yet for payment ' + reference + '.'),
+          button('Retry this payment', async () => {
+            showPaymentForm(reference);
+            status.textContent = 'Enter the same recipient and amount to review this payment again.';
+          }));
+      }
+    }
+  }
+
+  paymentForm.addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      const username = payee.value.trim();
+      const amount = principal.value;
+      const fee = statement.transferFee;
+      const {subject: target} = await request('recipient', {username});
+      if (target === subject) throw Error('Choose a different account.');
+      const total = BigInt(amount) + BigInt(fee);
+      const reference = retryReference ?? crypto.randomUUID();
+      paymentForm.hidden = true;
+      const details = create('dl');
+      details.className = 'transfer-details';
+      for (const [label, value] of [
+        ['Acting for', subject], ['Charged to', 'My regular CC wallet'],
+        ['Recipient', username + ' · ' + target], ['Recipient receives', price(amount)],
+        ['WebOS Treasury fee', price(fee)], ['Total debit', price(total)],
+      ]) details.append(create('dt', label), create('dd', value));
+      const confirm = button('Confirm payment', async () => {
+        // Store only the opaque reference on the device. The signed receipt owns the payment details.
+        local.setItem(pendingPrefix + reference, '1');
+        let result;
+        try {
+          result = await request('transfer', {reference, target, amount, fee});
+        } catch {
+          throw Error('Confirmation was interrupted. Refresh the statement to check this payment.');
+        }
+        if (result.status === 'declined') {
+          const receipt = await request('transfer-receipt', {reference});
+          if (receipt.status === 'posted') {
+            await load(false);
+            return;
+          }
+          local.removeItem(pendingPrefix + reference);
+          showPaymentForm();
+          throw Error(result.message);
+        }
+        if (result.status !== 'posted') throw Error('Refresh the statement to check this payment.');
+        paymentForm.reset();
+        await load(false);
+      });
+      confirm.disabled = total > BigInt(statement.transferable);
+      review.replaceChildren(create('h3', 'Review payment'), details);
+      if (confirm.disabled) review.append(create('p', 'Available regular funds are '
+        + price(statement.transferable) + '. This payment requires ' + price(total) + '.'));
+      review.append(confirm, button('Edit payment', async () => showPaymentForm(reference)));
+      (confirm.disabled ? review.lastChild : confirm).focus();
+    });
+  });
 
   const controls = create('section');
   const treasuryTitle = create('h2');
@@ -220,7 +324,8 @@ export function mount(host) {
     });
   });
   controls.append(grant, correction);
-  content.append(summary, history, controls);
+  const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
+  content.append(summary, payments, history, controls, bridge);
   content.hidden = true;
 
   const personalButton = button('', () => load(false));
@@ -241,6 +346,10 @@ export function mount(host) {
     summary.replaceChildren();
     addValue('Available balance', price(result.available));
     addValue('Pending holds', price(result.held));
+    if (!treasury) {
+      addValue('Trial balance', price(result.trial));
+      addValue('Available regular CC', price(result.transferable));
+    }
     if (treasury) addValue('Total supply', price(result.totalSupply));
     const timing = result.accountTiming;
     if (!treasury && timing) {
@@ -265,6 +374,13 @@ export function mount(host) {
     tableWrapper.hidden = result.entries.length === 0;
     older.hidden = result.nextBefore === null;
     controls.hidden = !treasury;
+    payments.hidden = treasury || result.transferFee === undefined;
+    if (!payments.hidden) {
+      review.replaceChildren();
+      retryReference = undefined;
+      paymentForm.hidden = false;
+      await restorePayments();
+    }
     content.hidden = false;
   }
 
