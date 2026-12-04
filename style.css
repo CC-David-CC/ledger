@@ -12,7 +12,7 @@ nav, form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 h2 { font-size: 1.15rem; margin-bottom: .6rem; }
 .coin-name { font-weight: 400; }
 .coin-name strong { font-weight: 750; }
-button, input {
+button, input, select {
   font: inherit;
   color: inherit;
   background: #293443;
@@ -33,6 +33,7 @@ button[aria-pressed="true"] {
 form { margin-block: .8rem; }
 label { display: grid; gap: .2rem; }
 input { width: min(12rem, 100%); box-sizing: border-box; }
+select { max-width: 100%; box-sizing: border-box; }
 .balances { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
 .balances > div {
   flex: 1 1 auto;

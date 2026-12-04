@@ -1,3 +1,5 @@
+import {organizationWallets} from './organizations.mjs';
+
 const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 const credits = value => number.format(BigInt(value));
@@ -20,6 +22,7 @@ export function mount(host) {
   const subject = host.storage.signedInSubject();
   let closed = false;
   let treasury = false;
+  let business = null;
   let busy = false;
   let statement;
   let grantAttempt;
@@ -95,8 +98,11 @@ export function mount(host) {
   const columns = ['Date', 'Activity', 'Amount (CC)', 'Status', 'Reference'];
   const rows = create('tbody');
   rows.setAttribute('role', 'rowgroup');
+  function statementPage(fields) {
+    return business ? request('party-statement', {business, ...fields}) : request('statement', {treasury, ...fields});
+  }
   const older = button('Older transactions', async () => {
-    const page = await request('statement', {treasury, before: statement.nextBefore});
+    const page = await statementPage({before: statement.nextBefore});
     appendRows(page.entries);
     statement.nextBefore = page.nextBefore;
     older.hidden = statement.nextBefore === null;
@@ -126,7 +132,7 @@ export function mount(host) {
     let before = null;
     const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose'];
     do {
-      const page = await request('statement', {treasury, before, limit: 200});
+      const page = await statementPage({before, limit: 200});
       for (const entry of page.entries) {
         lines.push([
           csvText(new Date(entry.createdAt * 1000).toISOString()), csvText(entry.description),
@@ -141,7 +147,7 @@ export function mount(host) {
     const url = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv;charset=utf-8'}));
     const link = create('a');
     link.href = url;
-    link.download = treasury ? 'webos-treasury.csv' : 'webos-ledger.csv';
+    link.download = business ? 'webos-wallet-'+business+'.csv' : treasury ? 'webos-treasury.csv' : 'webos-ledger.csv';
     root.append(link);
     link.click();
     link.remove();
@@ -165,6 +171,10 @@ export function mount(host) {
         activity.append(create('small', 'Recipient receives ' + price(entry.amount) + ' · Treasury fee ' + price(entry.fee)),
           create('small', 'Total debit ' + price(entry.totalDebit) + ' from regular CC'),
           create('small', 'From ' + entry.sender), create('small', 'To ' + entry.recipient));
+      }
+      if (entry.kind==='transfer' && entry.authorizedBy) {
+        activity.append(create('small','Signed by '+(entry.signedByName??entry.authorizedBy)),create('small',entry.purpose));
+        if (entry.mandate) activity.append(create('small','Mandate '+entry.mandate));
       }
       if (entry.beneficiary && entry.bucket === 'trial') {
         activity.append(create('small', 'Treasury to trial wallet · ' + entry.beneficiary),
@@ -420,25 +430,49 @@ export function mount(host) {
   });
   controls.append(create('h3', 'Regular wallet grant'), grant, refills, offers, correction);
   const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
-  content.append(summary, payments, history, controls, bridge);
+  const organizations=organizationWallets({doc,subject,create,button,field,request,price,load,message:value=>{status.textContent=value;}});
+  main.insertBefore(organizations.menu,content);
+  content.append(summary, payments, organizations.controls, history, controls, bridge);
   content.hidden = true;
 
   const personalButton = button('', () => load(false));
   const treasuryButton = button('', () => load(true));
   personalButton.append(coinName('My '));
   treasuryButton.append(coinName('', ' Treasury'));
-  const refresh = button('Refresh statement', () => load(treasury));
+  const organizationButton=button('Organization wallets',openOrganizations);
+  organizationButton.hidden=true;
+  const refresh = button('Refresh statement', () => organizations.menu.hidden ? load(treasury,business) : openOrganizations());
   treasuryButton.hidden = true;
-  nav.append(personalButton, treasuryButton, refresh);
+  nav.append(personalButton, organizationButton, treasuryButton, refresh);
 
-  async function load(nextTreasury) {
-    const result = await request('statement', {treasury: nextTreasury});
+  async function openOrganizations() {
+    await organizations.home();
+    content.hidden=true;
+    organizationButton.setAttribute('aria-pressed','true');
+    personalButton.setAttribute('aria-pressed','false');
+    treasuryButton.setAttribute('aria-pressed','false');
+  }
+
+  async function load(nextTreasury, nextBusiness=null) {
+    const result = nextBusiness ? await request('party-statement',{business:nextBusiness}) : await request('statement', {treasury: nextTreasury});
+    business=nextBusiness;
+    organizations.menu.hidden=organizations.controls.hidden=true;
     treasury = nextTreasury;
     statement = result;
-    treasuryButton.hidden = !result.treasuryAllowed;
-    personalButton.setAttribute('aria-pressed', String(!treasury));
+    if (!business) {
+      treasuryButton.hidden = !result.treasuryAllowed;
+      if (!treasury) organizationButton.hidden=!result.organizationWallets;
+    }
+    personalButton.setAttribute('aria-pressed', String(!treasury && !business));
+    organizationButton.setAttribute('aria-pressed',String(Boolean(business)));
     treasuryButton.setAttribute('aria-pressed', String(treasury));
     summary.replaceChildren();
+    if (business) {
+      addValue('Wallet owner',result.owner);
+      addValue('Wallet reference',result.wallet);
+      addValue('Signed in as',result.signedByName??result.signer);
+      await organizations.show(result);
+    }
     addValue('Available balance', price(result.available));
     const intro=result.accountTiming?.introTerms;
     const protectedCC=BigInt(result.protectedForRenewal ?? '0');
@@ -504,7 +538,7 @@ export function mount(host) {
       periods.value=current?.periods ?? ''; recoveryDays.value=current?.recoveryDays ?? '';
       offerForm.hidden=false;offerReview.replaceChildren();
     }
-    payments.hidden = treasury || result.transferFee === undefined;
+    payments.hidden = Boolean(business) || treasury || result.transferFee === undefined;
     if (!payments.hidden) {
       review.replaceChildren();
       retryReference = undefined;
