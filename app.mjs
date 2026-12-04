@@ -394,7 +394,31 @@ export function mount(host) {
       refillForm.hidden = true;
     });
   });
-  controls.append(create('h3', 'Regular wallet grant'), grant, refills, correction);
+  const offers = create('section');
+  const published = create('p');
+  const offerForm = create('form');
+  const periods = create('input'), recoveryDays = create('input');
+  for (const input of [periods, recoveryDays]) { input.type='number'; input.min='1'; input.step='1'; input.required=true; }
+  periods.max='51'; recoveryDays.max='2147483647';
+  const offerReview = create('div');
+  offerForm.append(field('Guaranteed four-hour periods', periods), field('Recovery days', recoveryDays),
+    create('button','Review signup terms'));
+  offers.append(create('h3','Introductory account terms'), published, offerForm, offerReview);
+  offerForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const count = Number(periods.value), days = Number(recoveryDays.value);
+    const terms = {reference:crypto.randomUUID(), previous:statement.introOffer?.id ?? null, periods:count, recoveryDays:days};
+    const reserve = (count-1)*200;
+    offerForm.hidden = true;
+    offerReview.replaceChildren(create('p', 'New accounts will receive 10,000 trial CC. '
+      +price(reserve)+' will cover '+(count-1)+' additional renewals and '+price(10000-reserve)
+      +' will be available for services. The recovery period will be '+days+' days.'),
+      button('Publish signup terms', async () => {
+        await request('publish-intro-offer', terms); await load(true);
+        status.textContent='Signup terms published.';
+      }), button('Edit signup terms', () => {offerReview.replaceChildren();offerForm.hidden=false;periods.focus();}));
+  });
+  controls.append(create('h3', 'Regular wallet grant'), grant, refills, offers, correction);
   const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
   content.append(summary, payments, history, controls, bridge);
   content.hidden = true;
@@ -416,7 +440,11 @@ export function mount(host) {
     treasuryButton.setAttribute('aria-pressed', String(treasury));
     summary.replaceChildren();
     addValue('Available balance', price(result.available));
-    addValue('Pending holds', price(result.held));
+    const intro=result.accountTiming?.introTerms;
+    const protectedCC=BigInt(result.protectedForRenewal ?? '0');
+    addValue('Pending holds', price(BigInt(result.held)-protectedCC));
+    if (result.protectedForRenewal !== undefined) addValue('Protected for renewals', price(protectedCC),
+      result.coveredRenewals+' covered four-hour renewals remaining.');
     if (!treasury) {
       addValue('Trial balance', price(result.trial));
       addValue('Available regular CC', price(result.transferable));
@@ -424,6 +452,25 @@ export function mount(host) {
     if (treasury) addValue('Total supply', price(result.totalSupply));
     const timing = result.accountTiming;
     if (!treasury && timing) {
+      if (result.guaranteedUntil) addValue('Guaranteed through', time(result.guaranteedUntil));
+      if (intro?.recoveryDeadline) {
+        addValue('Recharge or export by', time(intro.recoveryDeadline));
+        const due=timing.paidThrough, cost=BigInt(timing.renewalPrice);
+        const trial=BigInt(result.available)-BigInt(result.transferable)+protectedCC;
+        const fromTrial=trial<cost?trial:cost;
+        const details=create('div');
+        const renew=button('Renew my account', () => {
+          details.replaceChildren(create('p','Acting for '+subject+'. Charged to your own wallets. '
+            +price(fromTrial)+' trial and '+price(cost-fromTrial)+' regular CC for four more hours.'),
+            button('Confirm '+price(cost)+' renewal', async () => {
+              const receipt=await request('resume-account',{due,price:cost.toString()});await load(false);
+              status.textContent='Renewal posted. Reference '+receipt.reference;
+            }));
+        });
+        renew.disabled=BigInt(result.available)+protectedCC<cost;
+        summary.lastChild.append(renew,details);
+      }
+      else if (intro?.recoveryDays) addValue('Recovery period', intro.recoveryDays+' days after an unfunded renewal');
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
       if (timing.scheduleState === 'paused') addValue('Scheduled renewals and cleanup', 'Paused');
       if (timing.scheduleState === 'unavailable') addValue('Renewal and cleanup schedule', 'Unavailable');
@@ -435,7 +482,7 @@ export function mount(host) {
       if (timing.nextRenewal !== null) {
         addValue('Next renewal', time(timing.nextRenewal), 'Your next renewal costs ' + price(timing.renewalPrice) + '.');
       }
-      if (timing.nextRenewal != null && BigInt(result.available) < BigInt(timing.renewalPrice)) {
+      if (timing.nextRenewal != null && BigInt(result.available)+protectedCC < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';
       }
     }
@@ -447,6 +494,14 @@ export function mount(host) {
     controls.hidden = !treasury;
     refills.hidden = !treasury || !result.sponsoredRefills;
     if (!refills.hidden) await restoreRefills();
+    offers.hidden = !treasury || !Object.hasOwn(result,'introOffer');
+    if (!offers.hidden) {
+      const current=result.introOffer;
+      published.textContent=current ? current.periods+' guaranteed four-hour periods · '+current.recoveryDays+' recovery days.'
+        : 'Choose the guaranteed term and recovery period for new accounts.';
+      periods.value=current?.periods ?? ''; recoveryDays.value=current?.recoveryDays ?? '';
+      offerForm.hidden=false;offerReview.replaceChildren();
+    }
     payments.hidden = treasury || result.transferFee === undefined;
     if (!payments.hidden) {
       review.replaceChildren();
