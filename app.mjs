@@ -124,7 +124,7 @@ export function mount(host) {
   const empty = create('p', 'No transactions yet.');
   const download = button('Export CSV', async () => {
     let before = null;
-    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient'];
+    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose'];
     do {
       const page = await request('statement', {treasury, before, limit: 200});
       for (const entry of page.entries) {
@@ -132,7 +132,8 @@ export function mount(host) {
           csvText(new Date(entry.createdAt * 1000).toISOString()), csvText(entry.description),
           entry.amount, entry.delta, csvText(statusLabels[entry.status] ?? entry.status),
           csvText(entry.reference), csvText(entry.related), entry.fee ?? '', entry.totalDebit ?? '',
-          csvText(entry.sender), csvText(entry.recipient),
+          csvText(entry.sender), csvText(entry.recipient ?? entry.beneficiary), csvText(entry.source),
+          csvText(entry.bucket), csvText(entry.authorizedBy), csvText(entry.purpose),
         ].join(','));
       }
       before = page.nextBefore;
@@ -164,6 +165,10 @@ export function mount(host) {
         activity.append(create('small', 'Recipient receives ' + price(entry.amount) + ' · Treasury fee ' + price(entry.fee)),
           create('small', 'Total debit ' + price(entry.totalDebit) + ' from regular CC'),
           create('small', 'From ' + entry.sender), create('small', 'To ' + entry.recipient));
+      }
+      if (entry.beneficiary && entry.bucket === 'trial') {
+        activity.append(create('small', 'Treasury to trial wallet · ' + entry.beneficiary),
+          create('small', entry.purpose), create('small', 'Authorized by ' + entry.authorizedBy));
       }
       const values = [time(entry.createdAt), activity, change,
         statusLabels[entry.status] ?? entry.status, reference];
@@ -323,7 +328,73 @@ export function mount(host) {
       status.textContent = 'Charge reversed.';
     });
   });
-  controls.append(grant, correction);
+  const refills = create('section');
+  const refillForm = create('form');
+  const beneficiary = create('input');
+  beneficiary.required = true; beneficiary.maxLength = 64;
+  const refillAmount = amount.cloneNode();
+  const purpose = create('input');
+  purpose.required = true; purpose.maxLength = 160;
+  refillForm.append(field('Beneficiary username', beneficiary), field('Trial credits (CC)', refillAmount),
+    field('Refill purpose', purpose), create('button', 'Review refill'));
+  const refillReview = create('div'), refillStatus = create('div');
+  refills.append(create('h3', 'Sponsored refill'), refillStatus, refillForm, refillReview);
+  const refillPrefix = 'webos:ledger:refill:' + subject + ':';
+  let retryRefill;
+  async function restoreRefills() {
+    refillStatus.replaceChildren(); refillReview.replaceChildren(); refillForm.hidden = false;
+    retryRefill = undefined;
+    const pending = Object.keys(local).filter(k => k.startsWith(refillPrefix));
+    for (const key of pending) {
+      const reference = key.slice(refillPrefix.length);
+      const receipt = await request('refill-receipt', {reference});
+      if (receipt.status === 'posted') {
+        refillStatus.append(create('p', 'Refill confirmed. ' + price(receipt.amount)
+          + ' added to the trial wallet. Reference ' + receipt.reference));
+        local.removeItem(key);
+      } else {
+        if (pending.length === 1) retryRefill = reference;
+        refillStatus.append(create('p', 'Unposted refill ' + reference), button('Resume this refill', () => {
+          retryRefill = reference; beneficiary.focus();
+          status.textContent = 'Enter the beneficiary, amount and purpose to review the refill.';
+        }));
+      }
+    }
+  }
+  refillForm.addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      const username = beneficiary.value.trim();
+      const {subject: target} = await request('recipient', {username});
+      const reference = retryRefill ?? crypto.randomUUID();
+      const value = refillAmount.value, reason = purpose.value.trim();
+      if (!reason) throw Error('Enter the refill purpose.');
+      const details = create('dl');
+      details.className = 'transfer-details';
+      for (const [label, text] of [
+        ['Acting for', 'WebOS Treasury'], ['Charged to', 'WebOS Treasury'], ['Authorized by', subject],
+        ['Beneficiary', username + ' · ' + target], ['Funding destination', 'Trial wallet for WebOS services and renewals'],
+        ['Treasury debit', price(value)], ['Purpose', reason],
+      ]) details.append(create('dt', label), create('dd', text));
+      const confirm = button('Confirm sponsored refill', async () => {
+        local.setItem(refillPrefix + reference, '1');
+        retryRefill = reference;
+        try {
+          await request('refill', {reference, target, amount: value, purpose: reason});
+        } catch (error) {
+          if (error.status >= 400 && error.status < 500) throw error;
+          throw Error('Confirmation was interrupted. Reopen the Treasury statement to check this refill.');
+        }
+        refillForm.reset(); await load(true);
+      });
+      confirm.disabled = BigInt(value) > BigInt(statement.available);
+      refillReview.replaceChildren(create('h3', 'Review sponsored refill'), details, confirm,
+        button('Edit refill', () => {refillReview.replaceChildren();refillForm.hidden = false;beneficiary.focus();}));
+      if (confirm.disabled) refillReview.append(create('p', 'Insufficient available Treasury credits.'));
+      refillForm.hidden = true;
+    });
+  });
+  controls.append(create('h3', 'Regular wallet grant'), grant, refills, correction);
   const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
   content.append(summary, payments, history, controls, bridge);
   content.hidden = true;
@@ -374,6 +445,8 @@ export function mount(host) {
     tableWrapper.hidden = result.entries.length === 0;
     older.hidden = result.nextBefore === null;
     controls.hidden = !treasury;
+    refills.hidden = !treasury || !result.sponsoredRefills;
+    if (!refills.hidden) await restoreRefills();
     payments.hidden = treasury || result.transferFee === undefined;
     if (!payments.hidden) {
       review.replaceChildren();
