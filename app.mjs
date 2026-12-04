@@ -412,7 +412,7 @@ export function mount(host) {
     offerForm.hidden = true;
     offerReview.replaceChildren(create('p', 'New accounts will receive 10,000 trial CC. '
       +price(reserve)+' will cover '+(count-1)+' additional renewals and '+price(10000-reserve)
-      +' will be available for services. The recovery period will be '+days+' days.'),
+      +' will be available for services. The recovery period will be '+(days===1?'24 hours':days+' days')+'.'),
       button('Publish signup terms', async () => {
         await request('publish-intro-offer', terms); await load(true);
         status.textContent='Signup terms published.';
@@ -470,7 +470,8 @@ export function mount(host) {
         renew.disabled=BigInt(result.available)+protectedCC<cost;
         summary.lastChild.append(renew,details);
       }
-      else if (intro?.recoveryDays) addValue('Recovery period', intro.recoveryDays+' days after an unfunded renewal');
+      else if (intro?.recoveryDays) addValue('Recovery period',
+        (intro.recoveryDays===1?'24 hours':intro.recoveryDays+' days')+' after an unfunded renewal');
       addValue('Paid through', timing.retained ? 'Kept across resets' : time(timing.paidThrough));
       if (timing.scheduleState === 'paused') addValue('Scheduled renewals and cleanup', 'Paused');
       if (timing.scheduleState === 'unavailable') addValue('Renewal and cleanup schedule', 'Unavailable');
@@ -497,7 +498,8 @@ export function mount(host) {
     offers.hidden = !treasury || !Object.hasOwn(result,'introOffer');
     if (!offers.hidden) {
       const current=result.introOffer;
-      published.textContent=current ? current.periods+' guaranteed four-hour periods · '+current.recoveryDays+' recovery days.'
+      published.textContent=current ? current.periods+' guaranteed four-hour '+(current.periods===1?'period':'periods')
+        +' · '+(current.recoveryDays===1?'24 hours':current.recoveryDays+' days')+' to recover.'
         : 'Choose the guaranteed term and recovery period for new accounts.';
       periods.value=current?.periods ?? ''; recoveryDays.value=current?.recoveryDays ?? '';
       offerForm.hidden=false;offerReview.replaceChildren();
