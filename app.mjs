@@ -7,6 +7,9 @@ const price = value => credits(value) + ' CC';
 const time = value => date.format(new Date(value * 1000));
 
 const statusLabels = {held: 'On hold', posted: 'Posted', released: 'Released'};
+const mailResults = {'local-delivery':'Accepted by local mailbox','inbound-accepted':'Outside mail accepted',
+  'relay-accepted':'Accepted by paid relay','relay-rejected':'Rejected by paid relay',
+  'relay-attempted':'Attempted through paid relay','rejected-before-relay':'Stopped before chargeable acceptance'};
 
 function csvText(value) {
   let text = String(value ?? '');
@@ -130,7 +133,7 @@ export function mount(host) {
   const empty = create('p', 'No transactions yet.');
   const download = button('Export CSV', async () => {
     let before = null;
-    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose,Service payer,Sponsorship'];
+    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose,Service payer,Sponsorship,Mail delivery,Mail outcome'];
     do {
       const page = await statementPage({before, limit: 200});
       for (const entry of page.entries) {
@@ -138,9 +141,12 @@ export function mount(host) {
           csvText(new Date(entry.createdAt * 1000).toISOString()), csvText(entry.description),
           entry.amount, entry.delta, csvText(statusLabels[entry.status] ?? entry.status),
           csvText(entry.reference), csvText(entry.related), entry.fee ?? '', entry.totalDebit ?? '',
-          csvText(entry.sender), csvText(entry.recipient ?? entry.beneficiary), csvText(entry.source ?? entry.funding),
+          csvText(entry.sender), csvText(entry.recipient ?? entry.beneficiary),
+          csvText(entry.source ?? entry.funding ?? (entry.mailFunding && Object.entries(entry.mailFunding)
+            .map(([wallet,amount]) => amount + ' ' + wallet + ' CC').join(' / '))),
           csvText(entry.bucket), csvText(entry.authorizedBy), csvText(entry.purpose),
           csvText(entry.servicePayer), csvText(entry.sponsorship),
+          csvText(entry.mailJob), csvText(mailResults[entry.mailOutcome]),
         ].join(','));
       }
       before = page.nextBefore;
@@ -185,6 +191,10 @@ export function mount(host) {
         activity.append(create('small', 'Payer ' + entry.servicePayerName + ' · Beneficiary ' + entry.beneficiaryName),
           create('small', price(entry.amount) + ' · Regular wallet · Authorized by ' + (entry.signedByName ?? entry.authorizedBy)),
           create('small', 'Sponsorship ' + entry.sponsorship));
+      }
+      if (entry.mailJob) {
+        activity.append(create('small', mailResults[entry.mailOutcome] ?? 'Awaiting delivery evidence'),
+          create('small', 'Mail delivery ' + entry.mailJob));
       }
       const values = [time(entry.createdAt), activity, change,
         statusLabels[entry.status] ?? entry.status, reference];
