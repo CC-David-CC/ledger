@@ -130,7 +130,7 @@ export function mount(host) {
   const empty = create('p', 'No transactions yet.');
   const download = button('Export CSV', async () => {
     let before = null;
-    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose'];
+    const lines = ['Created,Activity,Amount (CC),Posted change (CC),Status,Reference,Related reference,Transfer fee (CC),Total debit (CC),Sender,Recipient,Funding wallet,Destination bucket,Authorized by,Purpose,Service payer,Sponsorship'];
     do {
       const page = await statementPage({before, limit: 200});
       for (const entry of page.entries) {
@@ -138,8 +138,9 @@ export function mount(host) {
           csvText(new Date(entry.createdAt * 1000).toISOString()), csvText(entry.description),
           entry.amount, entry.delta, csvText(statusLabels[entry.status] ?? entry.status),
           csvText(entry.reference), csvText(entry.related), entry.fee ?? '', entry.totalDebit ?? '',
-          csvText(entry.sender), csvText(entry.recipient ?? entry.beneficiary), csvText(entry.source),
+          csvText(entry.sender), csvText(entry.recipient ?? entry.beneficiary), csvText(entry.source ?? entry.funding),
           csvText(entry.bucket), csvText(entry.authorizedBy), csvText(entry.purpose),
+          csvText(entry.servicePayer), csvText(entry.sponsorship),
         ].join(','));
       }
       before = page.nextBefore;
@@ -165,7 +166,7 @@ export function mount(host) {
       row.setAttribute('role', 'row');
       const reference = create('span', entry.reference);
       if (entry.related) reference.append(create('small', 'Related: ' + entry.related));
-      const change = entry.delta === '0' && entry.kind === 'hold' ? credits(entry.amount) : credits(entry.delta);
+      const change = entry.delta === '0' && entry.kind === 'hold' && !entry.sponsorship ? credits(entry.amount) : credits(entry.delta);
       const activity = create('span', entry.description);
       if (entry.kind === 'transfer' && entry.fee !== undefined) {
         activity.append(create('small', 'Recipient receives ' + price(entry.amount) + ' · Treasury fee ' + price(entry.fee)),
@@ -179,6 +180,11 @@ export function mount(host) {
       if (entry.beneficiary && entry.bucket === 'trial') {
         activity.append(create('small', 'Treasury to trial wallet · ' + entry.beneficiary),
           create('small', entry.purpose), create('small', 'Authorized by ' + entry.authorizedBy));
+      }
+      if (entry.sponsorship) {
+        activity.append(create('small', 'Payer ' + entry.servicePayerName + ' · Beneficiary ' + entry.beneficiaryName),
+          create('small', price(entry.amount) + ' · Regular wallet · Authorized by ' + (entry.signedByName ?? entry.authorizedBy)),
+          create('small', 'Sponsorship ' + entry.sponsorship));
       }
       const values = [time(entry.createdAt), activity, change,
         statusLabels[entry.status] ?? entry.status, reference];
@@ -492,16 +498,20 @@ export function mount(host) {
         const due=timing.paidThrough, cost=BigInt(timing.renewalPrice);
         const trial=BigInt(result.available)-BigInt(result.transferable)+protectedCC;
         const fromTrial=trial<cost?trial:cost;
+        const sponsor=result.renewalSponsor;
         const details=create('div');
         const renew=button('Renew my account', () => {
-          details.replaceChildren(create('p','Acting for '+subject+'. Charged to your own wallets. '
-            +price(fromTrial)+' trial and '+price(cost-fromTrial)+' regular CC for four more hours.'),
+          const funding=sponsor ? 'Charged to '+sponsor.payer+' from their regular wallet.'
+            : 'Charged to your own wallets. '+price(fromTrial)+' trial and '+price(cost-fromTrial)+' regular CC.';
+          details.replaceChildren(create('p','Four more hours for '+subject+'. '+funding),
             button('Confirm '+price(cost)+' renewal', async () => {
-              const receipt=await request('resume-account',{due,price:cost.toString()});await load(false);
+              const receipt=await request('resume-account',{due,price:cost.toString(),
+                ...(sponsor ? {sponsorship:sponsor.id} : {})});await load(false);
               status.textContent='Renewal posted. Reference '+receipt.reference;
             }));
         });
-        renew.disabled=BigInt(result.available)+protectedCC<cost;
+        renew.disabled=sponsor ? !sponsor.canCharge : BigInt(result.available)+protectedCC<cost;
+        if (sponsor && !sponsor.canCharge) details.append(create('p','The selected sponsor cannot cover this renewal. Update the payer in Account Management.'));
         summary.lastChild.append(renew,details);
       }
       else if (intro?.recoveryDays) addValue('Recovery period',
@@ -517,7 +527,11 @@ export function mount(host) {
       if (timing.nextRenewal !== null) {
         addValue('Next renewal', time(timing.nextRenewal), 'Your next renewal costs ' + price(timing.renewalPrice) + '.');
       }
-      if (timing.nextRenewal != null && BigInt(result.available)+protectedCC < BigInt(timing.renewalPrice)) {
+      if (result.renewalSponsor && !timing.retained) {
+        addValue('Renewal sponsor', result.renewalSponsor.payer,
+          result.renewalSponsor.canCharge ? '' : 'Sponsorship is paused. Review the payer in Account Management.');
+      }
+      if (!result.renewalSponsor && timing.nextRenewal != null && BigInt(result.available)+protectedCC < BigInt(timing.renewalPrice)) {
         status.textContent = 'Your available balance is below the renewal price.';
       }
     }
