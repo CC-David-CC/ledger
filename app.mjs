@@ -9,7 +9,9 @@ const time = value => date.format(new Date(value * 1000));
 const statusLabels = {held: 'On hold', posted: 'Posted', released: 'Released'};
 const mailResults = {'local-delivery':'Accepted by local mailbox','inbound-accepted':'Outside mail accepted',
   'relay-accepted':'Accepted by paid relay','relay-rejected':'Rejected by paid relay',
-  'relay-attempted':'Attempted through paid relay','rejected-before-relay':'Stopped before chargeable acceptance'};
+  'relay-attempted':'Attempted through paid relay','rejected-before-relay':'Stopped before reaching paid relay',
+  'recipient-server-accepted':'Accepted by recipient mail server',
+  bounce:'Bounced after paid relay acceptance'};
 
 function csvText(value) {
   let text = String(value ?? '');
@@ -146,7 +148,7 @@ export function mount(host) {
             .map(([wallet,amount]) => amount + ' ' + wallet + ' CC').join(' / '))),
           csvText(entry.bucket), csvText(entry.authorizedBy), csvText(entry.purpose),
           csvText(entry.servicePayer), csvText(entry.sponsorship),
-          csvText(entry.mailJob), csvText(mailResults[entry.mailOutcome]),
+          csvText(entry.mailJob), csvText(mailResults[entry.mailRelayResult ?? entry.mailOutcome]),
         ].join(','));
       }
       before = page.nextBefore;
@@ -193,7 +195,7 @@ export function mount(host) {
           create('small', 'Sponsorship ' + entry.sponsorship));
       }
       if (entry.mailJob) {
-        activity.append(create('small', mailResults[entry.mailOutcome] ?? 'Awaiting delivery evidence'),
+        activity.append(create('small', mailResults[entry.mailRelayResult ?? entry.mailOutcome] ?? 'Awaiting delivery evidence'),
           create('small', 'Mail delivery ' + entry.mailJob));
       }
       const values = [time(entry.createdAt), activity, change,
