@@ -7,6 +7,11 @@ const price = value => credits(value) + ' CC';
 const time = value => date.format(new Date(value * 1000));
 
 const statusLabels = {held: 'On hold', posted: 'Posted', released: 'Released'};
+const periodTypes = {'welcome-credit':'Signup grant','sponsored-refill':'Sponsored refill','renewal':'Account renewal',
+  'metered-work':'Metered work','hold-placed':'Hold placed','hold-released':'Hold released','hold-settled':'Hold settled',
+  'transfer-principal':'Transfer principal','transfer-fee':'Ledger sending fee','renewal-protection':'Renewal protection set',
+  'renewal-protection-used':'Renewal protection used','mail-charge':'Mail charge','service-charge':'Service charge',
+  issue:'Treasury issuance',grant:'Regular grant',reversal:'Reversal',retire:'Account retirement'};
 const mailResults = {'local-delivery':'Accepted by local mailbox','inbound-accepted':'Outside mail accepted',
   'relay-accepted':'Accepted by paid relay','relay-rejected':'Rejected by paid relay',
   'relay-attempted':'Attempted through paid relay','rejected-before-relay':'Stopped before reaching paid relay',
@@ -165,8 +170,115 @@ export function mount(host) {
   });
   const historyHeader = create('header');
   historyHeader.className = 'history-header';
-  historyHeader.append(create('h2', 'Transactions'), download);
+  const period = create('section');
+  period.className = 'history ledger-period';
+  period.hidden = true;
+  const reconcile = button('Reconcile period', openPeriod);
+  reconcile.hidden = true;
+  historyHeader.append(create('h2', 'Transactions'), reconcile, download);
   history.append(historyHeader, empty, tableWrapper, older);
+
+  function statementTable(caption, columns) {
+    const frame = create('div'), table = create('table'), head = create('thead'), labels = create('tr'), body = create('tbody');
+    frame.className = 'table-wrapper';
+    frame.tabIndex = 0;
+    table.setAttribute('aria-label', caption);
+    for (const name of columns) {
+      const th = create('th', name);
+      th.scope = 'col';
+      labels.append(th);
+    }
+    head.append(labels);
+    table.append(head, body);
+    frame.append(table);
+    return {frame, append(values) {
+      const row = create('tr');
+      for (const value of values) row.append(create('td', value));
+      body.append(row);
+    }};
+  }
+
+  function openPeriod() {
+    const first = create('input'), last = create('input'), form = create('form'), output = create('div');
+    const utc = epoch => new Date(epoch * 1000).toISOString();
+    const now = Math.floor(Date.now() / 1000);
+    first.type = last.type = 'date';
+    first.required = last.required = true;
+    first.value = utc(now - 30 * 86400).slice(0,10);
+    last.value = utc(now).slice(0,10);
+    const submit = create('button', 'Show balances and activity');
+    submit.type = 'submit';
+    form.append(field('First day (UTC)', first), field('Last day (UTC)', last), submit);
+    const scope = {business, treasury};
+    const close = button('Close period', () => { period.hidden = true; history.hidden = false; });
+    period.replaceChildren(create('h2', 'Reconcile period'), close, form, output);
+    period.hidden = false;
+    history.hidden = true;
+    first.focus();
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      void run(async () => {
+        const from = Date.parse(first.value + 'T00:00:00Z') / 1000;
+        const until = Date.parse(last.value + 'T00:00:00Z') / 1000 + 86400;
+        if (!Number.isInteger(from) || !Number.isInteger(until) || until <= from) throw Error('Choose the first and last days in order.');
+        const report = await request('period-statement', {...scope, from, until, after:null});
+        showReport(report);
+      });
+    });
+
+    function showReport(report) {
+      const range = {from:report.from, until:report.until};
+      const walletName = name => ({regular:'Regular CC',trial:'Trial CC',treasury:'Treasury'})[name] ?? name;
+      const balanceTable = statementTable('Period balances', ['Wallet','Cutoff','Settled CC','Pending holds CC','Protected CC','Available CC']);
+      const activity = statementTable('Period activity', ['Time (UTC)','Type','Wallet','Settled change','Hold change','Protected change','Reference']);
+      const facts = [create('p','Opening before '+utc(report.from)+'. Closing before '+utc(report.until)+'.')];
+      for (const wallet of report.balances) for (const stage of ['opening','closing']) {
+        const value = wallet[stage];
+        balanceTable.append([walletName(wallet.wallet),stage === 'opening' ? 'Opening' : 'Closing',
+          credits(value.settled),credits(value.held),credits(value.protected),credits(value.available)]);
+      }
+      let after = report.next;
+      function append(entries) {
+        for (const row of entries) activity.append([utc(row.at),periodTypes[row.type] ?? row.type,walletName(row.wallet),
+          credits(row.settled),credits(row.held),credits(row.protected),row.reference]);
+      }
+      append(report.entries);
+      const more = button('More period activity', async () => {
+        const page = await request('period-statement',{...scope,...range,after});
+        append(page.entries);
+        after = page.next;
+        more.hidden = after === null;
+      });
+      more.hidden = after === null;
+      const save = button('Export period CSV', async () => {
+        const lines = ['Record,Time (UTC),Wallet,Type,Original operation kind,Settled CC,Held CC,Protected CC,Available CC,Reference'];
+        for (const wallet of report.balances) for (const stage of ['opening','closing']) {
+          const value = wallet[stage];
+          lines.push([stage,csvText(utc(stage === 'opening' ? report.from : report.until)),csvText(wallet.wallet),'','',
+            value.settled,value.held,value.protected,value.available,''].join(','));
+        }
+        let page = report;
+        while (true) {
+          for (const row of page.entries) lines.push(['activity',csvText(utc(row.at)),csvText(row.wallet),csvText(row.type),
+            csvText(row.kind),row.settled,row.held,row.protected,'',csvText(row.reference)].join(','));
+          if (page.next === null) break;
+          page = await request('period-statement',{...scope,...range,after:page.next});
+        }
+        const url = URL.createObjectURL(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+        const link = create('a');
+        link.href = url;
+        const owner = scope.business ?? (scope.treasury ? 'treasury' : 'personal');
+        link.download = 'webos-'+owner+'-period-'+utc(report.from).slice(0,10)+'.csv';
+        root.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url),1000);
+      });
+      output.replaceChildren(...facts, balanceTable.frame, save, create('h3','Period activity'),
+        report.entries.length ? activity.frame : create('p','No activity in this period.'), more);
+    }
+  }
 
   function appendRows(entries) {
     for (const entry of entries) {
@@ -450,7 +562,7 @@ export function mount(host) {
   const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
   const organizations=organizationWallets({doc,subject,create,button,field,request,price,load,message:value=>{status.textContent=value;}});
   main.insertBefore(organizations.menu,content);
-  content.append(summary, payments, organizations.controls, history, controls, bridge);
+  content.append(summary, payments, organizations.controls, history, period, controls, bridge);
   content.hidden = true;
 
   const personalButton = button('', () => load(false));
@@ -477,6 +589,10 @@ export function mount(host) {
     organizations.menu.hidden=organizations.controls.hidden=true;
     treasury = nextTreasury;
     statement = result;
+    reconcile.hidden = !result.periodStatements;
+    history.hidden = false;
+    period.hidden = true;
+    period.replaceChildren();
     if (!business) {
       treasuryButton.hidden = !result.treasuryAllowed;
       if (!treasury) organizationButton.hidden=!result.organizationWallets;

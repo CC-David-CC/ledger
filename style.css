@@ -53,6 +53,8 @@ dd { margin: .2rem 0 0; font-size: 1.1rem; font-weight: 650; overflow-wrap: anyw
   margin-block: 1rem .5rem;
 }
 .history-header h2 { margin: 0; }
+.ledger-period form { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
+.ledger-period button { margin-block: .2rem; }
 .table-wrapper { overflow: auto; margin-bottom: .5rem; }
 table { border-collapse: collapse; width: 100%; min-width: 30rem; }
 th, td {
