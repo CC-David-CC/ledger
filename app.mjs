@@ -182,10 +182,16 @@ export function mount(host) {
     const frame = create('div'), table = create('table'), head = create('thead'), labels = create('tr'), body = create('tbody');
     frame.className = 'table-wrapper';
     frame.tabIndex = 0;
+    table.className = 'period-table';
+    table.setAttribute('role', 'table');
     table.setAttribute('aria-label', caption);
+    head.setAttribute('role', 'rowgroup');
+    labels.setAttribute('role', 'row');
+    body.setAttribute('role', 'rowgroup');
     for (const name of columns) {
       const th = create('th', name);
       th.scope = 'col';
+      th.setAttribute('role', 'columnheader');
       labels.append(th);
     }
     head.append(labels);
@@ -193,7 +199,15 @@ export function mount(host) {
     frame.append(table);
     return {frame, append(values) {
       const row = create('tr');
-      for (const value of values) row.append(create('td', value));
+      row.setAttribute('role', 'row');
+      values.forEach((value, index) => {
+        const cell = create('td'), label = create('span', columns[index]);
+        label.className = 'compact-label';
+        label.setAttribute('aria-hidden', 'true');
+        cell.setAttribute('role', 'cell');
+        cell.append(label, value);
+        row.append(cell);
+      });
       body.append(row);
     }};
   }

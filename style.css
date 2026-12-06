@@ -83,10 +83,6 @@ section p { overflow-wrap: anywhere; }
   tbody { display: grid; gap: .5rem; }
   tbody tr {
     display: grid;
-    grid-template-areas:
-      "activity amount"
-      "date status"
-      "reference reference";
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: .25rem .75rem;
     border: 1px solid #5b6b7b;
@@ -95,13 +91,20 @@ section p { overflow-wrap: anywhere; }
     padding: .65rem .85rem;
   }
   td, td:last-child { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
-  td:nth-child(1) { grid-area: date; }
-  td:nth-child(2) { grid-area: activity; font-weight: 650; }
-  td:nth-child(3) { grid-area: amount; text-align: end; }
-  td:nth-child(4) { grid-area: status; text-align: end; }
-  td:nth-child(5) { grid-area: reference; }
+  table:not(.period-table) tbody tr {
+    grid-template-areas:
+      "activity amount"
+      "date status"
+      "reference reference";
+  }
+  table:not(.period-table) td:nth-child(1) { grid-area: date; }
+  table:not(.period-table) td:nth-child(2) { grid-area: activity; font-weight: 650; }
+  table:not(.period-table) td:nth-child(3) { grid-area: amount; text-align: end; }
+  table:not(.period-table) td:nth-child(4) { grid-area: status; text-align: end; }
+  table:not(.period-table) td:nth-child(5) { grid-area: reference; }
+  .period-table td:last-child:nth-child(7) { grid-column: 1 / -1; }
   .compact-label { display: block; font-size: .8rem; }
-  td:nth-child(2) .compact-label { display: none; }
+  table:not(.period-table) td:nth-child(2) .compact-label { display: none; }
 }
 section > button + button { margin-inline-start: .4rem; }
 [hidden], [role="status"]:empty { display: none; }
