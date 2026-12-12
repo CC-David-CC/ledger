@@ -30,14 +30,16 @@ export function organizationWallets({doc, subject, create, button, field, reques
       if (receipt.status==='posted') {
         parent.append(create('p','Confirmed payment '+receipt.reference+' · '+price(receipt.amount)+' to the recipient · '+price(receipt.fee)+' fee.'));
         storage.removeItem(key);
-      } else if (receipt.status==='unposted') {
+      } else if (receipt.status==='unposted' && retry) {
         parent.append(button('Resume payment '+reference,()=>retry(reference)));
       }
     }
   }
   function matchingWallets(available,query) {
     const term=query.trim().toLowerCase();
-    return available.filter(wallet=>[wallet.name,wallet.business].some(value=>value.toLowerCase().includes(term)));
+    const reference=term.startsWith('party:') ? term.slice(6) : term;
+    return available.filter(wallet=>wallet.name.toLowerCase().includes(term) ||
+      (reference && wallet.business.toLowerCase().includes(reference)));
   }
   async function findOrganizations(args) {
     if (!args || typeof args.query!=='string' || !args.query.trim() || args.query.length>120 ||
@@ -48,16 +50,26 @@ export function organizationWallets({doc, subject, create, button, field, reques
   }
   function payment(parent,company,reference=crypto.randomUUID()) {
     const panel=create('section'),review=create('div'),draft=create('div');
+    const previous=[...parent.children].filter(node=>!node.classList.contains('wallet-payment'));
+    const opener=parent.getRootNode().activeElement;
+    function cancel() {
+      parent.replaceChildren(...previous);
+      opener?.focus();
+    }
+    panel.className='wallet-payment';
     panel.append(create('h3',company?'Pay from '+company.owner:'Pay an organization from my wallet'));
     const kind=select(company?[['person','Person'],['organization','Organization']]:[['organization','Organization']]);
     const lookup=input('text',64),amount=input('text',19),purpose=input('text',160);
     amount.inputMode='numeric';
+    amount.pattern='[0-9]{1,19}';
+    amount.title='Use a positive whole-credit amount.';
     const recipientType=field('Recipient type',kind);
     if (!company) recipientType.hidden=true;
     const recipientField=field('',lookup);
     const picker=create('div'),search=create('input'),choices=create('div'),hint=create('p');
     const known=wallets.filter(wallet=>wallet.business!==company?.business);
     search.type='search';
+    search.maxLength=120;
     search.autocomplete='off';
     choices.className='wallet-choices';
     hint.setAttribute('role','status');
@@ -99,6 +111,9 @@ export function organizationWallets({doc, subject, create, button, field, reques
     const action=button('Review wallet payment',async () => {
       if (!lookup.reportValidity() || !amount.reportValidity() || !purpose.reportValidity()) return;
       const value=lookup.value.trim();
+      if (!value) {lookup.focus();throw Error('Enter a recipient.');}
+      if (!purpose.value.trim()) {purpose.focus();throw Error('Enter a payment purpose.');}
+      if (BigInt(amount.value)===0n) {amount.focus();throw Error('Use a positive whole-credit amount.');}
       const recipient=await request('party-recipient',{kind:kind.value,lookup:kind.value==='person'?value.toLowerCase():value.replace(/^party:/,'')});
       const details={business:company?.business??null,target:recipient.subject,amount:amount.value.trim(),purpose:purpose.value.trim()};
       const quote=await request('party-quote',details);
@@ -108,13 +123,19 @@ export function organizationWallets({doc, subject, create, button, field, reques
       if (quote.mandate) rows.push(['Mandate reference',quote.mandate],['Mandate remaining',price(quote.mandateAvailable)]);
       const confirm=button('Confirm wallet payment',async () => {
         storage.setItem(prefix+reference,'1');
+        // Until the signed receipt is known, never offer to cancel a possible debit.
+        confirm.disabled=edit.disabled=cancelReview.disabled=true;
         let receipt;
         try {
           receipt=await request('party-pay',{...details,fee:quote.fee,mandate:quote.mandate,reference});
         } catch (error) {
           if (![403,409,422].includes(error.status)) throw Error('Confirmation was interrupted. Reopen Organization wallets to check the receipt.');
           const previous=await request('party-payment-receipt',{reference});
-          if (previous.status!=='posted') {storage.removeItem(prefix+reference);throw error;}
+          if (previous.status!=='posted') {
+            storage.removeItem(prefix+reference);
+            edit.disabled=cancelReview.disabled=false;
+            throw error;
+          }
           if (previous.sender!==quote.sender || previous.recipient!==quote.recipient || previous.amount!==quote.amount
               || previous.purpose!==quote.purpose || previous.mandate!==quote.mandate || previous.fee!==quote.fee) throw error;
           receipt=previous;
@@ -127,11 +148,15 @@ export function organizationWallets({doc, subject, create, button, field, reques
       draft.hidden=true;
       review.replaceChildren(create('h3','Review wallet payment'),facts(rows));
       if (quote.reason) review.append(create('p',quote.reason));
-      review.append(confirm,button('Edit wallet payment',()=>{review.replaceChildren();draft.hidden=false;lookup.focus();}));
+      const edit=button('Edit wallet payment',()=>{review.replaceChildren();draft.hidden=false;lookup.focus();});
+      const cancelReview=button('Cancel wallet payment',cancel);
+      review.append(confirm,edit,cancelReview);
+      edit.focus({preventScroll:true});
       review.scrollIntoView({block:'nearest'});
     });
-    draft.append(recipientType,picker,recipientField,field('Principal in regular CC',amount),field('Shared payment purpose',purpose),action);
+    draft.append(recipientType,picker,recipientField,field('Principal in regular CC',amount),field('Shared payment purpose',purpose),action,button('Cancel wallet payment',cancel));
     panel.append(draft,review);parent.replaceChildren(panel);
+    (company ? kind : known.length ? search : lookup).focus();
   }
   async function home() {
     const result=await request('party-wallets');
@@ -141,11 +166,12 @@ export function organizationWallets({doc, subject, create, button, field, reques
     const personal=create('section'),pending=create('section');
     if (result.transfers) menu.append(button('Pay an organization from my wallet',()=>payment(personal,null)));
     menu.append(pending,personal);
-    await recover(pending,id=>{
+    await recover(pending,!result.transfers ? null : id=>{
       personal.replaceChildren(create('p','Choose the wallet used for this payment.'));
       personal.append(button('My regular wallet',()=>payment(personal,null,id)));
       for (const wallet of result.wallets) personal.append(button(wallet.name,async ()=>{
         const statement=await request('party-statement',{business:wallet.business});
+        if (statement.transferFee===undefined) throw Error('Wallet transfers are unavailable.');
         if (!statement.canPay) throw Error('A payer appointment is required.');
         payment(personal,statement,id);
       }));
@@ -202,8 +228,8 @@ export function organizationWallets({doc, subject, create, button, field, reques
     const pending=create('div'),form=create('div');controls.append(pending,form);
     if (company.canPay && company.transferFee!==undefined) {
       const start=button('Pay from organization wallet',()=>payment(form,company));form.append(start);
+      await recover(pending,id=>payment(form,company,id));
     }
-    await recover(pending,id=>payment(form,company,id));
     mandateControls(controls,company);controls.hidden=false;
   }
   return {menu,controls,home,show,findOrganizations};

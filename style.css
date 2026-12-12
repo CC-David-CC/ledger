@@ -111,3 +111,25 @@ section > button + button { margin-inline-start: .4rem; }
 
 .wallet-choices { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-start: .4rem; }
 .wallet-choices button { overflow-wrap: anywhere; max-width: 100%; }
+
+.wallet-payment { container-type: inline-size; }
+.wallet-payment label { margin-block: .6rem; }
+.wallet-payment button { margin-block: .2rem; }
+.wallet-payment button + button { margin-inline-start: .4rem; }
+.wallet-payment .wallet-choices button { margin: 0; }
+@container (width < 30rem) {
+  .wallet-payment button, .wallet-payment input, .wallet-payment select {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .wallet-payment button + button { margin-inline-start: 0; }
+}
+
+.treasury-review { container-type: inline-size; }
+.treasury-review button { margin-block: .25rem; }
+@container (width < 30rem) {
+  .treasury-review button { width: 100%; min-height: 44px; }
+  .treasury-review button + button { margin-inline-start: 0; }
+  .history td button { max-width: 100%; overflow-wrap: anywhere; }
+}

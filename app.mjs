@@ -81,7 +81,10 @@ export function mount(host) {
     try {
       await work();
     } catch (error) {
-      if (!closed) status.textContent = error.message || 'Ledger could not complete the request.';
+      if (!closed) {
+        status.textContent = error.message || 'Ledger could not complete the request.';
+        status.scrollIntoView({block: 'nearest'});
+      }
     } finally {
       busy = false;
       main.removeAttribute('aria-busy');
@@ -113,6 +116,7 @@ export function mount(host) {
   }
   const older = button('Older transactions', async () => {
     const page = await statementPage({before: statement.nextBefore});
+    if (treasury) statement.entries.push(...page.entries);
     appendRows(page.entries);
     statement.nextBefore = page.nextBefore;
     older.hidden = statement.nextBefore === null;
@@ -324,6 +328,12 @@ export function mount(host) {
         activity.append(create('small', mailResults[entry.mailRelayResult ?? entry.mailOutcome] ?? 'Awaiting delivery evidence'),
           create('small', 'Mail delivery ' + entry.mailJob));
       }
+      if (treasury && entry.kind === 'hold' && entry.status === 'posted' &&
+          !statement.entries.some(item => item.kind === 'reversal' && item.related === entry.reference)) {
+        const inspect = button('Review reversal', () => reviewReversal(entry.reference));
+        inspect.setAttribute('aria-label', 'Review reversal for ' + entry.reference);
+        activity.append(inspect);
+      }
       const values = [time(entry.createdAt), activity, change,
         statusLabels[entry.status] ?? entry.status, reference];
       values.forEach((value, index) => {
@@ -357,6 +367,7 @@ export function mount(host) {
   const pendingPrefix = 'webos:ledger:pending:' + subject + ':';
   const local = doc.defaultView.localStorage;
   let retryReference;
+  let submittedPayment;
 
   function showPaymentForm(reference) {
     retryReference = reference;
@@ -372,6 +383,13 @@ export function mount(host) {
       const reference = key.slice(pendingPrefix.length);
       const receipt = await request('transfer-receipt', {reference});
       if (receipt.status === 'posted') {
+        // A lost response can leave the paid draft in the form. Preserve any new edits.
+        if (submittedPayment?.reference === reference) {
+          if (payee.value.trim() === submittedPayment.username && principal.value === submittedPayment.amount) {
+            paymentForm.reset();
+          }
+          submittedPayment = undefined;
+        }
         recovery.append(create('p', 'Payment confirmed. Recipient received ' + price(receipt.amount)
           + ' and the Treasury fee was ' + price(receipt.fee) + '. Reference ' + receipt.reference));
         local.removeItem(key);
@@ -407,6 +425,7 @@ export function mount(host) {
       const confirm = button('Confirm payment', async () => {
         // Store only the opaque reference on the device. The signed receipt owns the payment details.
         local.setItem(pendingPrefix + reference, '1');
+        submittedPayment = {reference, username, amount};
         let result;
         try {
           result = await request('transfer', {reference, target, amount, fee});
@@ -420,6 +439,7 @@ export function mount(host) {
             return;
           }
           local.removeItem(pendingPrefix + reference);
+          submittedPayment = undefined;
           showPaymentForm();
           throw Error(result.message);
         }
@@ -448,39 +468,107 @@ export function mount(host) {
   amount.required = true;
   amount.inputMode = 'numeric';
   amount.pattern = '[1-9][0-9]{0,18}';
-  const grantButton = create('button');
-  grantButton.append(coinName('Send '));
+  const grantTitle = create('h3', 'Regular wallet grant');
+  const grantButton = create('button', 'Review grant');
   grant.append(field('Recipient username', recipient), field('Amount (CC)', amount), grantButton);
+  const correction = create('form');
+  const reference = create('input');
+  reference.required = true;
+  reference.maxLength = 180;
+  correction.append(field('Settled charge reference', reference), create('button', 'Review charge reversal'));
+  const treasuryReview = create('section');
+  treasuryReview.className = 'treasury-review';
+
+  function dismissTreasuryReview() {
+    treasuryReview.replaceChildren();
+    grantTitle.hidden = grant.hidden = correction.hidden = false;
+  }
+
+  function reviewTreasury(form, input, title, command, fields, items, warning = '') {
+    const details = create('dl');
+    details.className = 'transfer-details';
+    for (const [label, value] of [['Authorized by', subject], ['Charged to', 'WebOS Treasury'], ...items]) {
+      details.append(create('dt', label), create('dd', value));
+    }
+    const confirm = button('Confirm ' + title, async () => {
+      let result;
+      try {
+        result = await request(command, fields);
+        if (result.status !== 'posted') throw Error('Missing Treasury receipt.');
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500) throw error;
+        // An interrupted confirmation may have posted. Keep retries on the same reference.
+        edit.disabled = cancel.disabled = true;
+        confirm.textContent = 'Retry ' + title;
+        throw Error('Confirmation was interrupted. Check the Treasury statement or retry the same reference.');
+      }
+      confirm.disabled = true;
+      if (command === 'grant') grantAttempt = undefined;
+      form.reset();
+      dismissTreasuryReview();
+      const receipt = (command === 'grant' ? 'Grant posted.' : 'Charge reversed.') + ' Reference ' + result.reference;
+      try {
+        await load(true);
+        status.textContent = receipt;
+        status.scrollIntoView({block: 'nearest'});
+      } catch {
+        throw Error(receipt + ' Refresh to update the Treasury statement.');
+      }
+    });
+    const edit = button('Edit ' + title, () => {
+      dismissTreasuryReview();
+      input.focus();
+    });
+    const cancel = button('Cancel ' + title, () => {
+      form.reset();
+      dismissTreasuryReview();
+      input.focus();
+    });
+    grantTitle.hidden = grant.hidden = correction.hidden = true;
+    treasuryReview.replaceChildren(create('h3', 'Review ' + title), details);
+    if (warning) treasuryReview.append(create('p', warning));
+    treasuryReview.append(confirm, edit, cancel);
+    edit.focus({preventScroll: true});
+    treasuryReview.scrollIntoView({block: 'nearest'});
+  }
+
   grant.addEventListener('submit', event => {
     event.preventDefault();
     void run(async () => {
       const username = recipient.value.trim();
       const value = amount.value;
-      if (!grantAttempt || grantAttempt.username !== username || grantAttempt.amount !== value) {
-        const {subject: target} = await request('recipient', {username});
-        grantAttempt = {username, target, amount: value, reference: 'owner-grant:' + crypto.randomUUID()};
+      if (BigInt(value) > BigInt(statement.available)) throw Error('Insufficient available Treasury credits.');
+      const {subject: target} = await request('recipient', {username});
+      if (username !== recipient.value.trim() || value !== amount.value) throw Error('The grant changed. Review it again.');
+      if (!grantAttempt || grantAttempt.target !== target || grantAttempt.amount !== value) {
+        grantAttempt = {target, amount: value, reference: 'owner-grant:' + crypto.randomUUID()};
       }
-      const {username: _, ...fields} = grantAttempt;
-      await request('grant', fields);
-      grantAttempt = undefined;
-      grant.reset();
-      await load(true);
-      status.replaceChildren(coinName('', ' sent.'));
+      reviewTreasury(grant, recipient, 'grant', 'grant', grantAttempt, [
+        ['Recipient', username + ' · ' + target], ['Destination', 'Regular wallet'],
+        ['Treasury debit', price(value)], ['Request reference', grantAttempt.reference],
+      ]);
     });
   });
-  const correction = create('form');
-  const reference = create('input');
-  reference.required = true;
-  const reverse = create('button', 'Reverse charge');
-  correction.append(field('Settled charge reference', reference), reverse);
+
+  function reviewReversal(value) {
+    if (!/^[A-Za-z0-9:/._-]{1,180}$/.test(value)) throw Error('Enter the settled charge reference.');
+    const charge = statement.entries.find(entry => entry.reference === value);
+    if (!charge && statement.nextBefore === null) throw Error('Settled charge unavailable.');
+    if (charge && (charge.kind !== 'hold' || charge.status !== 'posted')) throw Error('Choose a settled charge.');
+    if (statement.entries.some(entry => entry.kind === 'reversal' && entry.related === value)) {
+      throw Error('This charge has already been reversed.');
+    }
+    reference.value = value;
+    const items = [['Settled charge', value], ['Destination', 'Original funding wallets']];
+    if (charge) items.push(['Activity', charge.description], ['Charged on', time(charge.createdAt)],
+      ['Treasury debit', price(charge.amount)]);
+    reviewTreasury(correction, reference, 'charge reversal', 'reverse', {reference: value}, items,
+      charge ? '' : 'This charge is outside the loaded statement. Check the reference before restoring the full charge.');
+  }
+
   correction.addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
-      await request('reverse', {reference: reference.value.trim()});
-      correction.reset();
-      await load(true);
-      status.textContent = 'Charge reversed.';
-    });
+    void run(() => reviewReversal(reference.value.trim()));
   });
   const refills = create('section');
   const refillForm = create('form');
@@ -572,7 +660,7 @@ export function mount(host) {
         status.textContent='Signup terms published.';
       }), button('Edit signup terms', () => {offerReview.replaceChildren();offerForm.hidden=false;periods.focus();}));
   });
-  controls.append(create('h3', 'Regular wallet grant'), grant, refills, offers, correction);
+  controls.append(grantTitle, grant, treasuryReview, refills, offers, correction);
   const bridge = create('p', 'Bitcoin deposits and withdrawals are disabled.');
   const organizations=organizationWallets({doc,subject,create,button,field,request,price,load,message:value=>{status.textContent=value;}});
   main.insertBefore(organizations.menu,content);
@@ -682,6 +770,11 @@ export function mount(host) {
     empty.hidden = result.entries.length > 0;
     tableWrapper.hidden = result.entries.length === 0;
     older.hidden = result.nextBefore === null;
+    if (treasury && grantAttempt && result.entries.some(entry => entry.reference === 'grant:' + grantAttempt.reference)) {
+      grantAttempt = undefined;
+      grant.reset();
+    }
+    dismissTreasuryReview();
     controls.hidden = !treasury;
     refills.hidden = !treasury || !result.sponsoredRefills;
     if (!refills.hidden) await restoreRefills();
