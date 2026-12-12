@@ -2,6 +2,7 @@ export function organizationWallets({doc, subject, create, button, field, reques
   const menu=create('section');
   const controls=create('section');
   menu.hidden=controls.hidden=true;
+  let wallets=[];
   const storage=doc.defaultView.localStorage;
   const prefix='webos:party-payment:'+subject+':';
   function facts(entries) {
@@ -43,9 +44,46 @@ export function organizationWallets({doc, subject, create, button, field, reques
     const recipientType=field('Recipient type',kind);
     if (!company) recipientType.hidden=true;
     const recipientField=field('',lookup);
+    const picker=create('div'),search=create('input'),choices=create('div'),hint=create('p');
+    const known=wallets.filter(wallet=>wallet.business!==company?.business);
+    search.type='search';
+    search.autocomplete='off';
+    choices.className='wallet-choices';
+    hint.setAttribute('role','status');
+    if (known.length) picker.append(field('Find an organization in my wallets',search),choices);
+    picker.append(hint);
+    function find() {
+      const term=search.value.trim().toLowerCase();
+      const matches=known.filter(row=>[row.name,row.business].some(value=>value.toLowerCase().includes(term)));
+      choices.replaceChildren();
+      for (const wallet of matches.slice(0,5)) {
+        choices.append(button(wallet.name+' · '+wallet.business.slice(-8),()=>{
+          lookup.value='party:'+wallet.business;
+          search.value=wallet.name;
+          choices.replaceChildren();
+          hint.textContent='Selected '+wallet.name+'. Check the reference before paying.';
+          amount.focus();
+        }));
+      }
+      hint.textContent=matches.length>5 ? 'Showing five matches. Refine your search or enter a reference.'
+        : matches.length ? 'Choose a wallet above or enter a different organization’s reference.'
+        : 'Ask the recipient for their organization reference and enter it below.';
+    }
+    search.addEventListener('input',()=>{lookup.value='';find();});
+    lookup.addEventListener('input',()=>{
+      if (kind.value==='organization') {
+        search.value='';
+        choices.replaceChildren();
+        hint.textContent='Check the recipient on the review screen.';
+        if (!lookup.value) find();
+      }
+    });
     function changeType() {
       const caption=kind.value==='person'?'Recipient username':'Recipient organization reference';
       recipientField.replaceChildren(doc.createTextNode(caption),lookup);lookup.value='';
+      picker.hidden=kind.value!=='organization';
+      search.value='';
+      if (!picker.hidden) find();
     }
     kind.addEventListener('change',changeType);changeType();
     const action=button('Review wallet payment',async () => {
@@ -82,11 +120,12 @@ export function organizationWallets({doc, subject, create, button, field, reques
       review.append(confirm,button('Edit wallet payment',()=>{review.replaceChildren();draft.hidden=false;lookup.focus();}));
       review.scrollIntoView({block:'nearest'});
     });
-    draft.append(recipientType,recipientField,field('Principal in regular CC',amount),field('Shared payment purpose',purpose),action);
+    draft.append(recipientType,picker,recipientField,field('Principal in regular CC',amount),field('Shared payment purpose',purpose),action);
     panel.append(draft,review);parent.replaceChildren(panel);
   }
   async function home() {
     const result=await request('party-wallets');
+    wallets=result.wallets;
     menu.replaceChildren(create('h2','Organization wallets'));
     for (const wallet of result.wallets) menu.append(button('Open '+wallet.name,()=>load(false,wallet.business)));
     const personal=create('section'),pending=create('section');
