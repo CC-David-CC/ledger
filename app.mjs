@@ -711,9 +711,14 @@ export function mount(host) {
     summary.append(item);
   }
 
+  const unregister = (subject ? host.commands : null)?.register({
+    id:'find-organizations', description:'Find up to five organization wallets accessible to this account. No payment is made.',
+    parameters:{query:'Organization name or reference, 1 to 120 characters'}
+  }, organizations.findOrganizations);
   void run(() => load(false));
   return {element, focus: () => personalButton.focus(), dispose() {
     closed = true;
+    unregister?.();
     root.replaceChildren();
   }};
 }

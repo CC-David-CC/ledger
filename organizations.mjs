@@ -35,6 +35,17 @@ export function organizationWallets({doc, subject, create, button, field, reques
       }
     }
   }
+  function matchingWallets(available,query) {
+    const term=query.trim().toLowerCase();
+    return available.filter(wallet=>[wallet.name,wallet.business].some(value=>value.toLowerCase().includes(term)));
+  }
+  async function findOrganizations(args) {
+    if (!args || typeof args.query!=='string' || !args.query.trim() || args.query.length>120 ||
+        Object.keys(args).some(k=>k!=='query')) throw TypeError('Supply one organization name or reference.');
+    const available=await request('party-wallets');
+    const matches=matchingWallets(available.wallets,args.query);
+    return {total:matches.length,wallets:matches.slice(0,5).map(({name,business})=>({name,reference:'party:'+business}))};
+  }
   function payment(parent,company,reference=crypto.randomUUID()) {
     const panel=create('section'),review=create('div'),draft=create('div');
     panel.append(create('h3',company?'Pay from '+company.owner:'Pay an organization from my wallet'));
@@ -53,8 +64,7 @@ export function organizationWallets({doc, subject, create, button, field, reques
     if (known.length) picker.append(field('Find an organization in my wallets',search),choices);
     picker.append(hint);
     function find() {
-      const term=search.value.trim().toLowerCase();
-      const matches=known.filter(row=>[row.name,row.business].some(value=>value.toLowerCase().includes(term)));
+      const matches=matchingWallets(known,search.value);
       choices.replaceChildren();
       for (const wallet of matches.slice(0,5)) {
         choices.append(button(wallet.name+' · '+wallet.business.slice(-8),()=>{
@@ -196,5 +206,5 @@ export function organizationWallets({doc, subject, create, button, field, reques
     await recover(pending,id=>payment(form,company,id));
     mandateControls(controls,company);controls.hidden=false;
   }
-  return {menu,controls,home,show};
+  return {menu,controls,home,show,findOrganizations};
 }
