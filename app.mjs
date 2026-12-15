@@ -646,15 +646,43 @@ export function mount(host) {
   offerForm.append(field('Guaranteed four-hour periods', periods), field('Recovery days', recoveryDays),
     create('button','Review signup terms'));
   offers.append(create('h3','Introductory account terms'), published, offerForm, offerReview);
+  const trialGrant = value => typeof value === 'string' && /^[0-9]+$/.test(value) ? BigInt(value) : null;
   offerForm.addEventListener('submit', event => {
     event.preventDefault();
     const count = Number(periods.value), days = Number(recoveryDays.value);
-    const terms = {reference:crypto.randomUUID(), previous:statement.introOffer?.id ?? null, periods:count, recoveryDays:days};
-    const reserve = (count-1)*200;
+    const current = statement.introOffer;
+    const terms = {reference:crypto.randomUUID(), previous:current?.id ?? null, periods:count, recoveryDays:days};
+    const details = create('div');
+    details.setAttribute('role', 'status');
+    if (current === null) {
+      details.append(create('p', 'The first offer has no published trial grant to preview.'));
+    } else {
+      const welcome = trialGrant(current.welcome);
+      const hasProposal = Object.hasOwn(current, 'nextWelcome');
+      const proposed = trialGrant(hasProposal ? current.nextWelcome : current.welcome);
+      const renewal = current.renewalPrice;
+      if (welcome === null || proposed === null || !Number.isSafeInteger(renewal) || renewal <= 0) {
+        offerReview.replaceChildren(create('p', 'Refresh the Treasury statement to check the signup grant and renewal price.'));
+        return;
+      }
+      if (hasProposal) terms.expectedWelcome = current.nextWelcome;
+      const renewals = count - 1;
+      const reserve = BigInt(renewals) * BigInt(renewal);
+      if (reserve > proposed) {
+        offerReview.replaceChildren(create('p', 'The trial grant cannot cover that many renewals. Choose fewer periods.'));
+        return;
+      }
+      details.append(create('p', welcome === proposed
+        ? 'New accounts will receive ' + credits(proposed) + ' trial CC.'
+        : 'The grant for new accounts will change from ' + credits(welcome) + ' to ' + credits(proposed) + ' trial CC.'));
+      if (renewals) details.append(create('p', price(reserve) + ' reserved for ' + renewals
+        + (renewals === 1 ? ' renewal' : ' renewals') + ' at ' + price(renewal) + ' each.'));
+      details.append(create('p', price(proposed - reserve) + ' available for services.'));
+    }
+    details.append(create('p', count + ' guaranteed four-hour ' + (count === 1 ? 'period' : 'periods')
+      + ' · ' + (days === 1 ? '24 hours' : days + ' days') + ' to recover. Existing accounts receive no additional credits.'));
     offerForm.hidden = true;
-    offerReview.replaceChildren(create('p', 'New accounts will receive 10,000 trial CC. '
-      +price(reserve)+' will cover '+(count-1)+' additional renewals and '+price(10000-reserve)
-      +' will be available for services. The recovery period will be '+(days===1?'24 hours':days+' days')+'.'),
+    offerReview.replaceChildren(details,
       button('Publish signup terms', async () => {
         await request('publish-intro-offer', terms); await load(true);
         status.textContent='Signup terms published.';
@@ -781,7 +809,9 @@ export function mount(host) {
     offers.hidden = !treasury || !Object.hasOwn(result,'introOffer');
     if (!offers.hidden) {
       const current=result.introOffer;
-      published.textContent=current ? current.periods+' guaranteed four-hour '+(current.periods===1?'period':'periods')
+      const welcome = trialGrant(current?.welcome);
+      published.textContent=current ? (welcome === null ? 'Current trial grant unavailable' : 'Current signup grant: ' + credits(welcome) + ' trial CC')
+        +' · '+current.periods+' guaranteed four-hour '+(current.periods===1?'period':'periods')
         +' · '+(current.recoveryDays===1?'24 hours':current.recoveryDays+' days')+' to recover.'
         : 'Choose the guaranteed term and recovery period for new accounts.';
       periods.value=current?.periods ?? ''; recoveryDays.value=current?.recoveryDays ?? '';
